@@ -1,0 +1,86 @@
+name: Xbomly CBOM scan
+description: Inventory the cryptography in your code and write CycloneDX 1.6 CBOM, SBOM, AI BOM and hardware BOM files.
+author: Xbomly
+branding:
+  icon: shield
+  color: blue
+
+inputs:
+  path:
+    description: Folder, file or container image to scan.
+    default: "."
+  rules:
+    description: Rule packs, comma-separated (for example pci-dss,eu). See https://xbomly.com/regulators/
+    default: baseline
+  fail-on:
+    description: Fail the job if any issue is this severe or worse (critical, high, medium or low). Empty never fails.
+    default: ""
+  sbom:
+    description: Also build the software list (SBOM) with Syft.
+    default: "true"
+  version:
+    description: Xbomly version from PyPI. Empty means the latest.
+    default: ""
+  output:
+    description: Folder for the results.
+    default: xbomly-out
+  artifact-name:
+    description: Name of the uploaded artifact. Empty skips the upload.
+    default: xbomly-bom
+  args:
+    description: Extra arguments for `xbomly scan`.
+    default: ""
+
+outputs:
+  output:
+    description: Folder holding cbom.cdx.json, aibom.cdx.json, hbom.cdx.json, summary.md and findings.json.
+    value: ${{ inputs.output }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install Xbomly
+      shell: bash
+      env:
+        XBOMLY_VERSION: ${{ inputs.version }}
+      run: python -m pip install --disable-pip-version-check --quiet "xbomly${XBOMLY_VERSION:+==$XBOMLY_VERSION}"
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        IN_PATH: ${{ inputs.path }}
+        IN_RULES: ${{ inputs.rules }}
+        IN_FAIL: ${{ inputs.fail-on }}
+        IN_SBOM: ${{ inputs.sbom }}
+        IN_OUT: ${{ inputs.output }}
+        IN_ARGS: ${{ inputs.args }}
+      run: |
+        set -o pipefail
+        cmd=(xbomly scan "$IN_PATH" -r "$IN_RULES" -o "$IN_OUT" --no-color)
+        [ "$IN_SBOM" = "true" ] || cmd+=(--no-sbom)
+        [ -z "$IN_FAIL" ] || cmd+=(--fail-on "$IN_FAIL")
+        # shellcheck disable=SC2206
+        [ -z "$IN_ARGS" ] || cmd+=($IN_ARGS)
+        set +e
+        "${cmd[@]}"
+        code=$?
+        set -e
+        [ -f "$IN_OUT/summary.md" ] && cat "$IN_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+    - name: Upload the BOM files
+      if: always() && inputs.artifact-name != ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.output }}
+        if-no-files-found: warn
+    - name: Result
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.code }}
+      run: |
+        if [ "$CODE" = "1" ]; then echo "::error::Xbomly found issues at or above the fail-on severity. See the job summary."; fi
+        exit "$CODE"
