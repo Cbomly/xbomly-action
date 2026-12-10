@@ -1,5 +1,5 @@
 name: Xbomly CBOM scan
-description: Inventory the cryptography in your code and write CycloneDX 1.6 CBOM, SBOM, AI BOM and hardware BOM files.
+description: Inventory the cryptography in your code as CycloneDX 1.6 BOMs, and fail pull requests that add broken crypto.
 author: Xbomly
 branding:
   icon: shield
