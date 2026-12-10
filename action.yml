@@ -30,6 +30,12 @@ inputs:
   args:
     description: Extra arguments for `xbomly scan`.
     default: ""
+  diff-base:
+    description: Git ref or commit to compare against, such as the pull request's base (github.event.pull_request.base.sha). Empty skips the diff.
+    default: ""
+  fail-on-new:
+    description: With diff-base, fail if the change adds crypto this bad (broken or quantum-vulnerable). Empty never fails.
+    default: ""
 
 outputs:
   output:
@@ -70,6 +76,31 @@ runs:
         set -e
         [ -f "$IN_OUT/summary.md" ] && cat "$IN_OUT/summary.md" >> "$GITHUB_STEP_SUMMARY"
         echo "code=$code" >> "$GITHUB_OUTPUT"
+    - name: Diff against the base
+      id: diff
+      if: inputs.diff-base != ''
+      shell: bash
+      env:
+        IN_BASE: ${{ inputs.diff-base }}
+        IN_PATH: ${{ inputs.path }}
+        IN_RULES: ${{ inputs.rules }}
+        IN_OUT: ${{ inputs.output }}
+        IN_NEW: ${{ inputs.fail-on-new }}
+      run: |
+        set -o pipefail
+        base_dir="$RUNNER_TEMP/xbomly-base"
+        git fetch --no-tags --depth=1 origin "$IN_BASE" 2>/dev/null || true
+        git worktree add --detach "$base_dir" "$IN_BASE" >/dev/null 2>&1 || git worktree add --detach "$base_dir" FETCH_HEAD
+        xbomly scan "$base_dir/$IN_PATH" -r "$IN_RULES" -o "$RUNNER_TEMP/xbomly-base-out" --no-sbom -q
+        cmd=(xbomly diff "$RUNNER_TEMP/xbomly-base-out" "$IN_OUT")
+        [ -z "$IN_NEW" ] || cmd+=(--fail-on-new "$IN_NEW")
+        set +e
+        "${cmd[@]}"
+        code=$?
+        set -e
+        git worktree remove --force "$base_dir" || true
+        [ -f "$IN_OUT/diff.md" ] && cat "$IN_OUT/diff.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
     - name: Upload the BOM files
       if: always() && inputs.artifact-name != ''
       uses: actions/upload-artifact@v4
@@ -81,6 +112,9 @@ runs:
       shell: bash
       env:
         CODE: ${{ steps.scan.outputs.code }}
+        DIFF: ${{ steps.diff.outputs.code }}
       run: |
         if [ "$CODE" = "1" ]; then echo "::error::Xbomly found issues at or above the fail-on severity. See the job summary."; fi
+        if [ "$DIFF" = "1" ]; then echo "::error::This change adds crypto at or above the fail-on-new level. See the diff in the job summary."; fi
+        [ "${DIFF:-0}" = "0" ] || exit "$DIFF"
         exit "$CODE"
