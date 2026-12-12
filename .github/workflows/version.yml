@@ -1,0 +1,39 @@
+# Keeps this action on the same version number as Xbomly: when a new xbomly is on PyPI, tag this
+# repo vX.Y.Z, publish a matching release, and move the v1 tag to it. Runs daily and on demand.
+name: version
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag and release the latest Xbomly version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(curl -fsSL https://pypi.org/pypi/xbomly/json | python3 -c 'import json,sys; print(json.load(sys.stdin)["info"]["version"])')
+          tag="v$v"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag already exists."; exit 0
+          fi
+          git config user.name "Xbomly Team"
+          git config user.email "team@xbomly.com"
+          git tag -a "$tag" -m "Xbomly $v" HEAD
+          git tag -f -a v1 -m "Xbomly $v" HEAD
+          git push origin "$tag"
+          git push -f origin v1
+          gh release create "$tag" --title "Xbomly $v" --verify-tag --notes "Same version number as Xbomly $v ([what's new](https://xbomly.com/changelog/)). \`uses: Cbomly/xbomly-action@v1\` always gets the newest release; set \`version\` to pin the scanner itself."
